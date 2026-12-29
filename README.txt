@@ -22,3 +22,9 @@
 - `manifest.webmanifest`: configurazione installazione
 - `sw.js`: cache essenziale offline
 - `icon.svg`: icona
+
+
+## Nuova funzione: conversione locale in MP3
+La sezione "Converti un tuo video in MP3" consente di scegliere un file video/audio locale (ad esempio MP4 o MOV) e convertirlo in MP3 a 320 kbps nel browser tramite FFmpeg.wasm. Il file selezionato non viene caricato sul server dell'app; il motore FFmpeg viene scaricato dal CDN al primo utilizzo. Su iPhone/iPad la conversione di file molto grandi può fallire per limiti di memoria: provare con file più brevi o leggeri. Il pulsante finale scarica il risultato, che Safari può salvare nell'app File.
+
+Questa funzione converte file locali che l'utente possiede o è autorizzato a convertire. Non estrae l'audio da URL YouTube e non aggira DRM o restrizioni della piattaforma.

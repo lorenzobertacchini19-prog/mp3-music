@@ -40,6 +40,25 @@
   <p class="hint">I risultati vengono controllati per individuare una licenza Creative Commons o di pubblico dominio. La disponibilità dei file dipende dall'archivio che li ospita.</p>
   <div id="status" class="status">Cerca un titolo o un artista per iniziare.</div>
   <section id="results" class="results" aria-live="polite"></section>
+
+  <section class="saved" id="converter">
+    <h2>Converti un tuo video in MP3</h2>
+    <p class="hint">Seleziona un video o audio salvato su iPhone che possiedi o che sei autorizzato a convertire. La conversione avviene nel browser; non viene caricato su un server.</p>
+    <div class="track" style="display:block">
+      <label for="mediaFile" style="display:block;font-weight:650;margin-bottom:10px">Scegli un file da Foto o File</label>
+      <input id="mediaFile" type="file" accept="video/*,audio/*" style="width:100%;padding:8px;background:#0f1729;border-radius:10px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px">
+        <label for="bitrate" style="font-size:13px;color:#aab4ca">Qualità MP3</label>
+        <select id="bitrate" style="background:#293550;color:white;border:1px solid #43506b;border-radius:10px;padding:10px">
+          <option value="320" selected>320 kbps</option>
+        </select>
+        <button id="convertBtn" type="button" disabled>Converti in MP3</button>
+      </div>
+      <div id="convertStatus" class="status" role="status">Nessun file selezionato.</div>
+      <a id="convertedDownload" class="btn" hidden>Salva MP3 in File</a>
+    </div>
+  </section>
+
   <section class="saved">
     <h2>La mia musica</h2>
     <div id="savedList" class="empty">I brani che scarichi con Safari li trovi nell'app File → Download.</div>
@@ -112,6 +131,80 @@ async function search(term){
   }finally{btn.disabled=false}
 }
 $('#searchForm').addEventListener('submit',e=>{e.preventDefault();const q=$('#query').value.trim();if(q)search(q)});
+
+// Conversione locale di file scelti dall'utente. FFmpeg.wasm elabora il file nel browser.
+const mediaInput = document.getElementById('mediaFile');
+const convertBtn = document.getElementById('convertBtn');
+const convertStatus = document.getElementById('convertStatus');
+const convertedDownload = document.getElementById('convertedDownload');
+let selectedMedia = null;
+let ffmpegInstance = null;
+let ffmpegLoading = null;
+mediaInput?.addEventListener('change', () => {
+  selectedMedia = mediaInput.files?.[0] || null;
+  convertBtn.disabled = !selectedMedia;
+  convertedDownload.hidden = true;
+  convertStatus.textContent = selectedMedia
+    ? `Selezionato: ${selectedMedia.name} (${(selectedMedia.size/1024/1024).toFixed(1)} MB).`
+    : 'Nessun file selezionato.';
+});
+async function loadFFmpeg() {
+  if (ffmpegInstance) return ffmpegInstance;
+  if (ffmpegLoading) return ffmpegLoading;
+  ffmpegLoading = new Promise((resolve,reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js';
+    s.onload = async () => {
+      try {
+        const { createFFmpeg } = window.FFmpeg;
+        const ff = createFFmpeg({
+          log: false,
+          corePath: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.11.0/dist/ffmpeg-core.js'
+        });
+        ff.setProgress(({ratio}) => {
+          const pct = Math.max(0, Math.min(100, Math.round((ratio || 0)*100)));
+          convertStatus.textContent = `Conversione in corso: ${pct}%`;
+        });
+        await ff.load();
+        ffmpegInstance = ff;
+        resolve(ff);
+      } catch (e) { reject(e); }
+    };
+    s.onerror = () => reject(new Error('Impossibile caricare il motore di conversione.'));
+    document.head.appendChild(s);
+  });
+  return ffmpegLoading;
+}
+convertBtn?.addEventListener('click', async () => {
+  if (!selectedMedia) return;
+  convertBtn.disabled = true;
+  convertedDownload.hidden = true;
+  let inputName = 'input-media';
+  let outputName = 'mp3-music-320kbps.mp3';
+  try {
+    convertStatus.textContent = 'Caricamento del motore MP3… Al primo utilizzo può richiedere un po’ di tempo.';
+    const ff = await loadFFmpeg();
+    const safeExt = (selectedMedia.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8) || 'bin';
+    inputName = `source.${safeExt}`;
+    ff.FS('writeFile', inputName, new Uint8Array(await selectedMedia.arrayBuffer()));
+    convertStatus.textContent = 'Conversione in MP3 a 320 kbps… Non chiudere questa pagina.';
+    await ff.run('-i', inputName, '-vn', '-map', '0:a:0', '-codec:a', 'libmp3lame', '-b:a', '320k', '-y', outputName);
+    const data = ff.FS('readFile', outputName);
+    const blob = new Blob([data.buffer], {type:'audio/mpeg'});
+    const url = URL.createObjectURL(blob);
+    convertedDownload.href = url;
+    convertedDownload.download = (selectedMedia.name.replace(/\.[^.]+$/,'') || 'audio') + '-320kbps.mp3';
+    convertedDownload.textContent = '↓ Salva MP3 in File';
+    convertedDownload.hidden = false;
+    convertStatus.textContent = 'Conversione completata. Tocca “Salva MP3 in File” e scegli dove salvarlo.';
+  } catch (err) {
+    convertStatus.textContent = 'Conversione non riuscita. Prova con un file più piccolo o con un formato video/audio comune (MP4, MOV, M4A).';
+  } finally {
+    try { if (ffmpegInstance) { ffmpegInstance.FS('unlink', inputName); ffmpegInstance.FS('unlink', outputName); } } catch(e) {}
+    convertBtn.disabled = !selectedMedia;
+  }
+});
+
 if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script>
 </body></html>
