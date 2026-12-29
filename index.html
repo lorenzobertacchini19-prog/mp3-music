@@ -54,6 +54,14 @@
         </select>
         <button id="convertBtn" type="button" disabled>Converti in MP3</button>
       </div>
+
+      <div style="border-top:1px solid #28334c;margin-top:18px;padding-top:16px">
+        <label for="mediaUrl" style="display:block;font-weight:650;margin-bottom:8px">Oppure incolla un link diretto a un file audio/video autorizzato</label>
+        <input id="mediaUrl" type="url" inputmode="url" placeholder="https://esempio.it/brano.mp3" style="display:block;width:100%;background:#0f1729;border:1px solid #43506b;border-radius:10px;padding:12px;color:white">
+        <button id="convertUrlBtn" type="button" class="secondary" style="margin-top:10px" disabled>Importa link e converti</button>
+        <p style="font-size:11px;color:#aab4ca;line-height:1.5;margin:8px 0 0">Sono supportati solo link diretti a file multimediali che puoi scaricare legalmente e che permettono l'accesso dal browser (CORS). I normali link alle pagine YouTube non sono link diretti a file e non vengono estratti.</p>
+      </div>
+
       <div id="convertStatus" class="status" role="status">Nessun file selezionato.</div>
       <a id="convertedDownload" class="btn" hidden>Salva MP3 in File</a>
     </div>
@@ -132,14 +140,17 @@ async function search(term){
 }
 $('#searchForm').addEventListener('submit',e=>{e.preventDefault();const q=$('#query').value.trim();if(q)search(q)});
 
-// Conversione locale di file scelti dall'utente. FFmpeg.wasm elabora il file nel browser.
+// Conversione di file locali o di link diretti a file autorizzati.
 const mediaInput = document.getElementById('mediaFile');
 const convertBtn = document.getElementById('convertBtn');
+const mediaUrlInput = document.getElementById('mediaUrl');
+const convertUrlBtn = document.getElementById('convertUrlBtn');
 const convertStatus = document.getElementById('convertStatus');
 const convertedDownload = document.getElementById('convertedDownload');
 let selectedMedia = null;
 let ffmpegInstance = null;
 let ffmpegLoading = null;
+
 mediaInput?.addEventListener('change', () => {
   selectedMedia = mediaInput.files?.[0] || null;
   convertBtn.disabled = !selectedMedia;
@@ -147,6 +158,10 @@ mediaInput?.addEventListener('change', () => {
   convertStatus.textContent = selectedMedia
     ? `Selezionato: ${selectedMedia.name} (${(selectedMedia.size/1024/1024).toFixed(1)} MB).`
     : 'Nessun file selezionato.';
+});
+mediaUrlInput?.addEventListener('input', () => {
+  convertUrlBtn.disabled = !mediaUrlInput.value.trim();
+  convertedDownload.hidden = true;
 });
 async function loadFFmpeg() {
   if (ffmpegInstance) return ffmpegInstance;
@@ -156,8 +171,7 @@ async function loadFFmpeg() {
     s.src = 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js';
     s.onload = async () => {
       try {
-        const { createFFmpeg } = window.FFmpeg;
-        const ff = createFFmpeg({
+        const ff = window.FFmpeg.createFFmpeg({
           log: false,
           corePath: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.11.0/dist/ffmpeg-core.js'
         });
@@ -175,36 +189,68 @@ async function loadFFmpeg() {
   });
   return ffmpegLoading;
 }
+async function convertBlobToMp3(blob, sourceName) {
+  const ff = await loadFFmpeg();
+  const ext = (sourceName.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8) || 'bin';
+  const inputName = `source-${Date.now()}.${ext}`;
+  const outputName = `mp3-music-${Date.now()}.mp3`;
+  ff.FS('writeFile', inputName, new Uint8Array(await blob.arrayBuffer()));
+  try {
+    convertStatus.textContent = 'Conversione in MP3 a 320 kbps… Non chiudere questa pagina.';
+    await ff.run('-i', inputName, '-vn', '-map', '0:a:0', '-codec:a', 'libmp3lame', '-b:a', '320k', '-y', outputName);
+    const data = ff.FS('readFile', outputName);
+    const url = URL.createObjectURL(new Blob([data.buffer], {type:'audio/mpeg'}));
+    convertedDownload.href = url;
+    convertedDownload.download = (sourceName.replace(/\.[^.]+$/,'') || 'audio') + '-320kbps.mp3';
+    convertedDownload.textContent = '↓ Salva MP3 in File';
+    convertedDownload.hidden = false;
+    convertStatus.textContent = 'Conversione completata. Tocca “Salva MP3 in File” e scegli dove salvarlo.';
+  } finally {
+    try { ff.FS('unlink', inputName); ff.FS('unlink', outputName); } catch(e) {}
+  }
+}
 convertBtn?.addEventListener('click', async () => {
   if (!selectedMedia) return;
   convertBtn.disabled = true;
   convertedDownload.hidden = true;
-  let inputName = 'input-media';
-  let outputName = 'mp3-music-320kbps.mp3';
   try {
     convertStatus.textContent = 'Caricamento del motore MP3… Al primo utilizzo può richiedere un po’ di tempo.';
-    const ff = await loadFFmpeg();
-    const safeExt = (selectedMedia.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,8) || 'bin';
-    inputName = `source.${safeExt}`;
-    ff.FS('writeFile', inputName, new Uint8Array(await selectedMedia.arrayBuffer()));
-    convertStatus.textContent = 'Conversione in MP3 a 320 kbps… Non chiudere questa pagina.';
-    await ff.run('-i', inputName, '-vn', '-map', '0:a:0', '-codec:a', 'libmp3lame', '-b:a', '320k', '-y', outputName);
-    const data = ff.FS('readFile', outputName);
-    const blob = new Blob([data.buffer], {type:'audio/mpeg'});
-    const url = URL.createObjectURL(blob);
-    convertedDownload.href = url;
-    convertedDownload.download = (selectedMedia.name.replace(/\.[^.]+$/,'') || 'audio') + '-320kbps.mp3';
-    convertedDownload.textContent = '↓ Salva MP3 in File';
-    convertedDownload.hidden = false;
-    convertStatus.textContent = 'Conversione completata. Tocca “Salva MP3 in File” e scegli dove salvarlo.';
+    await convertBlobToMp3(selectedMedia, selectedMedia.name);
   } catch (err) {
-    convertStatus.textContent = 'Conversione non riuscita. Prova con un file più piccolo o con un formato video/audio comune (MP4, MOV, M4A).';
-  } finally {
-    try { if (ffmpegInstance) { ffmpegInstance.FS('unlink', inputName); ffmpegInstance.FS('unlink', outputName); } } catch(e) {}
-    convertBtn.disabled = !selectedMedia;
-  }
+    convertStatus.textContent = 'Conversione non riuscita. Prova con un file più piccolo o con un formato comune (MP4, MOV, M4A).';
+  } finally { convertBtn.disabled = !selectedMedia; }
 });
-
+convertUrlBtn?.addEventListener('click', async () => {
+  const raw = mediaUrlInput.value.trim();
+  if (!raw) return;
+  let parsed;
+  try { parsed = new URL(raw); } catch(e) {
+    convertStatus.textContent = 'Inserisci un indirizzo web valido.';
+    return;
+  }
+  if (!['https:','http:'].includes(parsed.protocol)) {
+    convertStatus.textContent = 'Per sicurezza sono accettati solo link HTTP o HTTPS.';
+    return;
+  }
+  convertUrlBtn.disabled = true;
+  convertedDownload.hidden = true;
+  try {
+    convertStatus.textContent = 'Scaricamento del file dal link…';
+    const response = await fetch(parsed.href, {mode:'cors'});
+    if (!response.ok) throw new Error('download failed');
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('empty file');
+    const type = response.headers.get('content-type') || blob.type || '';
+    const name = decodeURIComponent(parsed.pathname.split('/').pop() || 'audio-file');
+    if (!/^audio\/|^video\//i.test(type) && !/\.(mp3|m4a|aac|wav|ogg|mp4|mov|webm|m4v)$/i.test(name)) {
+      throw new Error('not media');
+    }
+    convertStatus.textContent = `File ricevuto (${(blob.size/1024/1024).toFixed(1)} MB).`;
+    await convertBlobToMp3(blob, name);
+  } catch(err) {
+    convertStatus.textContent = 'Impossibile importare questo link. Deve puntare direttamente a un file audio/video, consentire CORS e non richiedere login. I link alle pagine YouTube non sono supportati.';
+  } finally { convertUrlBtn.disabled = !mediaUrlInput.value.trim(); }
+});
 if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script>
 </body></html>
