@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <meta name="description" content="Cerca e scarica musica indipendente con licenze che consentono il download.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <title>MP3 Music</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1020;--panel:#151d31;--muted:#aab4ca;--accent:#8b7cff;--line:#28334c}
+    *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#141b34,#090d19 55%);color:#f7f8fc;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh}
+    header{padding:28px 20px 16px;max-width:760px;margin:auto}h1{font-size:30px;margin:0 0 6px;letter-spacing:-.8px}.sub{color:var(--muted);font-size:14px}
+    main{max-width:760px;margin:auto;padding:8px 16px 48px}.search{display:flex;gap:8px;background:var(--panel);padding:8px;border:1px solid var(--line);border-radius:16px}
+    input{min-width:0;flex:1;background:transparent;border:0;color:white;font-size:16px;padding:10px;outline:none}
+    button,.btn{border:0;border-radius:12px;background:var(--accent);color:white;padding:11px 15px;font-weight:650;font-size:14px;text-decoration:none;cursor:pointer}
+    button:disabled{opacity:.55;cursor:wait}.hint{font-size:12px;color:var(--muted);line-height:1.5;margin:12px 4px 20px}
+    .status{color:var(--muted);font-size:14px;margin:16px 4px}.results{display:grid;gap:12px}
+    .track{display:flex;align-items:center;gap:13px;padding:14px;background:rgba(21,29,49,.92);border:1px solid var(--line);border-radius:16px}
+    .cover{width:48px;height:48px;flex:none;border-radius:12px;background:linear-gradient(135deg,#6e62d9,#23a6a0);display:grid;place-items:center;font-size:22px}
+    .info{min-width:0;flex:1}.title{font-weight:700;overflow-wrap:anywhere}.artist{font-size:13px;color:var(--muted);margin-top:4px}
+    .license{font-size:11px;color:#b8c2d8;margin-top:6px;overflow-wrap:anywhere}.actions{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+    .actions a{font-size:12px;padding:9px 10px}.secondary{background:#293550}.saved{margin-top:26px}.saved h2{font-size:18px}
+    .empty{padding:22px;text-align:center;border:1px dashed var(--line);border-radius:16px;color:var(--muted);font-size:14px}
+    footer{max-width:760px;margin:auto;padding:0 20px 30px;color:var(--muted);font-size:11px;line-height:1.55}
+    @media(max-width:480px){.track{align-items:flex-start}.actions{flex-direction:column}.actions a{text-align:center}.cover{width:42px;height:42px}}
+  </style>
+</head>
+<body>
+<header>
+  <h1>🎧 MP3 Music</h1>
+  <div class="sub">Musica indipendente, gratuita e con licenza verificabile.</div>
+</header>
+<main>
+  <form id="searchForm" class="search">
+    <input id="query" type="search" placeholder="Cerca artista o canzone…" aria-label="Cerca artista o canzone" required>
+    <button id="searchBtn" type="submit">Cerca</button>
+  </form>
+  <p class="hint">I risultati vengono controllati per individuare una licenza Creative Commons o di pubblico dominio. La disponibilità dei file dipende dall'archivio che li ospita.</p>
+  <div id="status" class="status">Cerca un titolo o un artista per iniziare.</div>
+  <section id="results" class="results" aria-live="polite"></section>
+  <section class="saved">
+    <h2>La mia musica</h2>
+    <div id="savedList" class="empty">I brani che scarichi con Safari li trovi nell'app File → Download.</div>
+  </section>
+</main>
+<footer>
+  MP3 Music è un progetto indipendente e non è affiliato a YouTube o Internet Archive. Prima di riutilizzare o condividere un brano, controlla sempre la pagina originale e le condizioni della licenza. Il pulsante di download apre il file audio ospitato dall'archivio; su iPhone Safari lo salva nell'app File.
+</footer>
+<script>
+const $ = s => document.querySelector(s);
+const statusEl = $('#status'), resultsEl = $('#results'), btn = $('#searchBtn');
+const allowedLicense = url => {
+  if (!url) return false;
+  const u = String(url).toLowerCase();
+  return u.includes('creativecommons.org/publicdomain') ||
+         u.includes('creativecommons.org/licenses/by/') ||
+         u.includes('creativecommons.org/licenses/by-sa/') ||
+         u.includes('creativecommons.org/licenses/by-nc/') ||
+         u.includes('creativecommons.org/licenses/zero/') ||
+         u.includes('creativecommons.org/publicdomain/zero/');
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function licenseName(url){
+  if(!url) return 'Licenza non indicata';
+  if(url.toLowerCase().includes('publicdomain') || url.toLowerCase().includes('/zero/')) return 'Pubblico dominio / CC0';
+  if(url.toLowerCase().includes('/by-nc/')) return 'Creative Commons BY-NC';
+  if(url.toLowerCase().includes('/by-sa/')) return 'Creative Commons BY-SA';
+  return 'Creative Commons BY';
+}
+async function search(term){
+  btn.disabled = true; resultsEl.innerHTML = '';
+  statusEl.textContent = 'Cerco brani e controllo le licenze…';
+  try{
+    const q = `(${term.replace(/[():"]/g,' ' ).trim()}) AND mediatype:audio`;
+    const url = 'https://archive.org/advancedsearch.php?q='+encodeURIComponent(q)+'&fl[]=identifier&fl[]=title&fl[]=creator&rows=24&page=1&output=json';
+    const response = await fetch(url);
+    if(!response.ok) throw new Error('Servizio di ricerca non disponibile');
+    const data = await response.json();
+    const docs = data.response?.docs || [];
+    const checked = await Promise.all(docs.slice(0,18).map(async item=>{
+      try{
+        const r = await fetch('https://archive.org/metadata/'+encodeURIComponent(item.identifier));
+        if(!r.ok) return null;
+        const m = await r.json();
+        const meta = m.metadata || {};
+        const lic = meta.licenseurl || meta.license || '';
+        if(!allowedLicense(lic)) return null;
+        const files = (m.files || []).filter(f => /\.mp3$/i.test(f.name || '') && !f.name.includes('_files.xml'));
+        if(!files.length) return null;
+        files.sort((a,b)=>(Number(b.size)||0)-(Number(a.size)||0));
+        const file = files[0];
+        return {...item, creator:item.creator || meta.creator || meta.artist || 'Artista indipendente', lic, file:file.name};
+      }catch(e){return null}
+    }));
+    const found = checked.filter(Boolean);
+    if(!found.length){
+      statusEl.textContent = 'Nessun MP3 con licenza verificabile trovato. Prova un altro titolo o artista.';
+      return;
+    }
+    statusEl.textContent = `${found.length} risultato/i con MP3 e licenza compatibile.`;
+    found.forEach(item=>{
+      const download = 'https://archive.org/download/'+encodeURIComponent(item.identifier)+'/'+item.file.split('/').map(encodeURIComponent).join('/');
+      const card = document.createElement('article');
+      card.className = 'track';
+      card.innerHTML = `<div class="cover">♫</div><div class="info"><div class="title">${esc(item.title || 'Senza titolo')}</div><div class="artist">${esc(item.creator)}</div><div class="license">${esc(licenseName(item.lic))} · <a href="https://archive.org/details/${encodeURIComponent(item.identifier)}" target="_blank" rel="noopener" style="color:#c6bdff">pagina e condizioni</a></div></div><div class="actions"><a class="btn" href="${download}" target="_blank" rel="noopener" download>Scarica MP3</a></div>`;
+      resultsEl.appendChild(card);
+    });
+  }catch(err){
+    statusEl.textContent = 'Errore durante la ricerca. Controlla la connessione e riprova.';
+  }finally{btn.disabled=false}
+}
+$('#searchForm').addEventListener('submit',e=>{e.preventDefault();const q=$('#query').value.trim();if(q)search(q)});
+if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
+</script>
+</body></html>
